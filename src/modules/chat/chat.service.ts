@@ -14,6 +14,16 @@ import { MediaUrlService } from '../../common/services/media-url.service';
 import { NotificationService } from '../notification/notification.service';
 import { NotificationType } from '../notification/notification.constants';
 import { ChatPresenceService } from './chat-presence.service';
+import {
+  VOICE_NOTE_DURATION_GRACE_MS,
+  VOICE_NOTE_FALLBACK_TEXT,
+  VOICE_NOTE_MAX_DURATION_MS,
+  VOICE_NOTE_MAX_WAVEFORM_POINTS,
+  VOICE_NOTE_PREVIEW_TEXT,
+  VoiceNoteErrorCode,
+  VoiceNoteException,
+  VoiceNoteInput,
+} from './voice-note.constants';
 
 /** What a caller passes to attach a story to a message. */
 export interface StoryReference {
@@ -59,6 +69,75 @@ export class ChatService {
     };
 
     return message;
+  }
+
+  /**
+   * Give a voice note a URL the client can play. The message stores only the
+   * S3 key; the URL is issued here, on every read, the same way chat images
+   * are, so it never goes stale in the database.
+   */
+  private async withAudioUrl(message: any) {
+    if (!message?.audio?.key) return message;
+
+    message.audio = {
+      ...message.audio,
+      url: await this.signImageUrl(message.audio.key),
+    };
+
+    return message;
+  }
+
+  /**
+   * Check a voice note reference from a client and turn it into what is
+   * stored. Nothing here is trusted: the key must be one this sender
+   * uploaded, the object must exist, and size and type come from S3 rather
+   * than from the request.
+   */
+  private async resolveVoiceNote(senderId: string, audio: VoiceNoteInput) {
+    const invalid = (reason: string) =>
+      new VoiceNoteException(VoiceNoteErrorCode.Invalid, reason);
+
+    const key = typeof audio?.key === 'string' ? audio.key.trim() : '';
+    // Uploads land under chat/{userId}/, so this is also the ownership check.
+    // No `..`: the key goes to S3 as given.
+    if (!key.startsWith(`chat/${senderId}/`) || key.includes('..')) {
+      throw invalid('This voice message could not be sent.');
+    }
+
+    const durationMs = Math.round(Number(audio.durationMs));
+    if (!Number.isFinite(durationMs) || durationMs <= 0) {
+      throw invalid('This voice message could not be sent.');
+    }
+    if (durationMs > VOICE_NOTE_MAX_DURATION_MS + VOICE_NOTE_DURATION_GRACE_MS) {
+      throw invalid(
+        `Voice messages can be up to ${VOICE_NOTE_MAX_DURATION_MS / 1000} seconds long.`,
+      );
+    }
+
+    const head = await this.uploadService.headObject(key);
+    if (!head || !head.size) {
+      throw invalid('This voice message could not be sent.');
+    }
+    if (
+      head.size > this.uploadService.MAX_AUDIO_UPLOAD_SIZE ||
+      !(head.contentType || '').startsWith('audio/')
+    ) {
+      throw invalid('This voice message could not be sent.');
+    }
+
+    const waveform = Array.isArray(audio.waveform)
+      ? audio.waveform
+          .slice(0, VOICE_NOTE_MAX_WAVEFORM_POINTS)
+          .map((v) => Math.min(1, Math.max(0, Number(v) || 0)))
+      : undefined;
+
+    return {
+      key,
+      durationMs: Math.min(durationMs, VOICE_NOTE_MAX_DURATION_MS),
+      mimeType: head.contentType || 'audio/mp4',
+      sizeBytes: head.size,
+      waveform: waveform?.length ? waveform : undefined,
+    };
   }
 
   /**
@@ -306,6 +385,7 @@ export class ChatService {
           msgObj.image = await this.signImageUrl(msgObj.image);
         }
         this.withStoryUrls(msgObj);
+        await this.withAudioUrl(msgObj);
 
         const senderObj = msgObj.sender as any;
         if (senderObj && typeof senderObj === 'object') {
@@ -343,6 +423,8 @@ export class ChatService {
    *   even after the story expires.
    * @param options.previewText  What the conversation list shows when the
    *   message carries no text of its own.
+   * @param options.audio  Set to send a voice note. The message is stored
+   *   with type `voice`; any text or image sent alongside is ignored.
    */
   async createMessage(
     senderId: string,
@@ -350,12 +432,30 @@ export class ChatService {
     conversationId: string,
     text: string,
     image?: string,
-    options?: { story?: StoryReference; previewText?: string },
+    options?: {
+      story?: StoryReference;
+      previewText?: string;
+      audio?: VoiceNoteInput;
+    },
   ) {
     if (await this.isBlockedBetween(senderId, recipientId)) {
       throw new ForbiddenException(
         'You can no longer send messages in this conversation.',
       );
+    }
+
+    // Validated before anything is written, so a rejected voice note leaves
+    // no message behind.
+    const voice = options?.audio
+      ? await this.resolveVoiceNote(senderId, options.audio)
+      : undefined;
+
+    if (voice) {
+      // A voice note is only its recording. `text` is the fallback older app
+      // versions display; the preview is what lists and pushes show.
+      text = VOICE_NOTE_FALLBACK_TEXT;
+      image = undefined;
+      options = { ...options, previewText: VOICE_NOTE_PREVIEW_TEXT };
     }
 
     const senderObj = new Types.ObjectId(senderId);
@@ -366,6 +466,9 @@ export class ChatService {
       conversation: convObj,
       sender: senderObj,
       recipient: recipientObj,
+      // Left unset for everything else, so those rows are written as before.
+      type: voice ? MessageType.Voice : undefined,
+      audio: voice,
       text: text || '',
       image: image || '',
       isRead: false,
@@ -396,13 +499,19 @@ export class ChatService {
     }
 
     this.withStoryUrls(resultObj);
+    await this.withAudioUrl(resultObj);
+
+    // What stands in for the message where only a line of text fits: the
+    // chat list and the push. A voice note's own text is the long fallback
+    // sentence, so it is never used here.
+    const shownText = voice ? '' : text;
 
     // Update conversation last message & unread count
     const conversation = await this.conversationModel.findById(conversationId);
     if (conversation) {
       conversation.lastMessage = {
         text:
-          text ||
+          shownText ||
           options?.previewText ||
           (options?.story ? 'Replied to a story' : image ? '📷 Photo' : ''),
         sender: senderObj,
@@ -420,7 +529,7 @@ export class ChatService {
     // the row and queues the push, and never throws — a failed notification
     // must not fail the message that caused it.
     void this.notifyRecipient(senderId, recipientId, conversationId, resultObj, {
-      text,
+      text: shownText,
       image,
       story: options?.story,
       previewText: options?.previewText,
@@ -718,6 +827,13 @@ export class ChatService {
 
     if (String(message.sender) !== String(userId)) {
       throw new ForbiddenException('You can only edit your own messages');
+    }
+
+    // Only typed messages have text of their own. A voice note's text is the
+    // fallback for older apps and a call's is its summary; editing either
+    // would corrupt what those apps display.
+    if (message.type && message.type !== MessageType.Text) {
+      throw new BadRequestException('This message cannot be edited');
     }
 
     if (String(message.recipient) &&

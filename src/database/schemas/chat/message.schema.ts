@@ -6,6 +6,8 @@ export enum MessageType {
   Text = 'text',
   /** A system message recording a call in this thread. */
   Call = 'call',
+  /** A recorded voice note. The audio is in `audio`. */
+  Voice = 'voice',
 }
 
 /** Snapshot of the call a `call` message records. */
@@ -57,6 +59,29 @@ export class MessageStoryRef {
 
 const MessageStoryRefSchema = SchemaFactory.createForClass(MessageStoryRef);
 
+/** The recording a `voice` message carries. */
+@Schema({ _id: false })
+export class MessageAudio {
+  /** S3 key of the recording. A URL is issued from it on every read. */
+  @Prop({ type: String, required: true })
+  key: string;
+
+  @Prop({ type: Number, required: true })
+  durationMs: number;
+
+  @Prop({ type: String, default: 'audio/mp4' })
+  mimeType: string;
+
+  @Prop({ type: Number, default: 0 })
+  sizeBytes: number;
+
+  /** Loudness preview for drawing the bubble, values 0–1. May be empty. */
+  @Prop({ type: [Number], default: undefined })
+  waveform?: number[];
+}
+
+const MessageAudioSchema = SchemaFactory.createForClass(MessageAudio);
+
 @Schema({ timestamps: true, collection: 'messages' })
 export class Message extends Document {
   // Existing rows have no type and read as text.
@@ -74,6 +99,13 @@ export class Message extends Document {
    */
   @Prop({ type: MessageStoryRefSchema })
   story?: MessageStoryRef;
+
+  /**
+   * Set only when type is `voice`. `text` then holds a fallback sentence, so
+   * an app version that predates voice notes shows a readable bubble.
+   */
+  @Prop({ type: MessageAudioSchema })
+  audio?: MessageAudio;
 
   @Prop({ type: Types.ObjectId, ref: 'Conversation', required: true })
   conversation: Types.ObjectId;

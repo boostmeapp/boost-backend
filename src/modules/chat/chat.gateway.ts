@@ -13,6 +13,7 @@ import { ConfigService } from '@nestjs/config';
 import { ChatService } from './chat.service';
 import { ChatPresenceService } from './chat-presence.service';
 import { Logger } from '@nestjs/common';
+import { VoiceNoteInput } from './voice-note.constants';
 
 @WebSocketGateway({
   cors: {
@@ -113,6 +114,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       recipientId: string;
       text: string;
       image?: string;
+      // Sent only by app versions that record voice notes.
+      audio?: VoiceNoteInput;
     },
   ) {
     const senderId = client.data.userId;
@@ -128,6 +131,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         data.conversationId,
         data.text,
         data.image,
+        data.audio ? { audio: data.audio } : undefined,
       );
     } catch (err) {
       // A rejected send must reach the sender, not disappear into the socket.
@@ -136,6 +140,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         message:
           (err as Error)?.message ||
           'Your message could not be sent.',
+        // Present only for voice-note rejections. A block has no code, which
+        // is how the app tells "blocked" from "this one message failed".
+        ...((err as any)?.code ? { code: (err as any).code } : {}),
       });
       return;
     }

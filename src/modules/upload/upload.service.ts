@@ -39,6 +39,10 @@ export class UploadService {
   readonly MAX_VIDEO_UPLOAD_SIZE = 100 * 1024 * 1024; // 100MB
   // Clients compress before uploading, so anything larger is a client that did not.
   readonly MAX_IMAGE_UPLOAD_SIZE = 1 * 1024 * 1024; // 1MB
+  // A voice note: two minutes of mono AAC is well under 1MB at speech bitrates.
+  readonly MAX_AUDIO_UPLOAD_SIZE = 2 * 1024 * 1024; // 2MB
+  // What a voice note is stored as, whatever label the device put on it.
+  readonly VOICE_NOTE_CONTENT_TYPE = 'audio/mp4';
 
   // Signed URL expiration times
   private readonly UPLOAD_URL_EXPIRATION = 3600; // 1 hour
@@ -204,6 +208,10 @@ export class UploadService {
         return `profiles/${userId}/${timestamp}-${randomId}.${extension}`;
       case UploadType.CHAT_IMAGE:
         return `chat/${userId}/${timestamp}-${randomId}.${extension}`;
+      // Same prefix as chat images, so no IAM or bucket policy change. The
+      // extension is fixed rather than taken from the client's file name.
+      case UploadType.CHAT_AUDIO:
+        return `chat/${userId}/${timestamp}-${randomId}.m4a`;
       default:
         return `uploads/${userId}/${timestamp}-${randomId}.${extension}`;
     }
@@ -241,6 +249,14 @@ export class UploadService {
         }
         break;
 
+      case UploadType.CHAT_AUDIO:
+        if (fileSize > this.MAX_AUDIO_UPLOAD_SIZE) {
+          throw new BadRequestException(
+            `Audio file too large. Maximum size: ${this.MAX_AUDIO_UPLOAD_SIZE / 1024 / 1024}MB`,
+          );
+        }
+        break;
+
       default:
         throw new BadRequestException('Invalid upload type');
     }
@@ -267,7 +283,12 @@ export class UploadService {
       Key: key,
       Body: file.buffer,
       ContentLength: file.size,
-      ContentType: file.mimetype,
+      // Devices label the same AAC-in-MP4 file differently (audio/m4a,
+      // audio/x-m4a, audio/aac); one stored type keeps playback predictable.
+      ContentType:
+        type === UploadType.CHAT_AUDIO
+          ? this.VOICE_NOTE_CONTENT_TYPE
+          : file.mimetype,
       CacheControl: this.IMMUTABLE_CACHE_CONTROL,
       Metadata: {
         userId,
