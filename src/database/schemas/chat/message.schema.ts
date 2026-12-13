@@ -113,5 +113,20 @@ MessageSchema.plugin(mongoosePaginate as any);
 
 MessageSchema.index({ conversation: 1, createdAt: -1 });
 MessageSchema.index({ sender: 1, recipient: 1 });
+// One copy of a broadcast per recipient, so a retried or resumed delivery can
+// never message the same user twice. Partial rather than sparse: `recipient`
+// is on every message, so a sparse index would cover them all and reject a
+// user's second ordinary message.
+//
+// autoIndex is off in production and this collection does not opt in, so
+// there the index is created by hand before deploying — see the plan.
+MessageSchema.index(
+  { adminBroadcastId: 1, recipient: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { adminBroadcastId: { $exists: true } },
+    name: 'adminBroadcast_recipient_unique',
+  },
+);
 // "Replies to this story", for a story's own activity.
 MessageSchema.index({ 'story.storyId': 1, createdAt: -1 }, { sparse: true });

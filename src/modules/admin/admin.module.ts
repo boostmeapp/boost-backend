@@ -1,3 +1,4 @@
+import { BullModule } from '@nestjs/bull';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AdminController } from './admin.controller';
@@ -20,6 +21,13 @@ import { ActivitySnapshotCron } from './activity-snapshot.cron';
 import { ChatModule } from '../chat/chat.module';
 import { AdminMessageController } from './admin-message.controller';
 import { AdminMessageService } from './admin-message.service';
+import {
+  AdminBroadcast,
+  AdminBroadcastSchema,
+} from '../../database/schemas/admin/admin-broadcast.schema';
+import { ADMIN_BROADCAST_QUEUE } from './admin-broadcast.constants';
+import { AdminBroadcastService } from './admin-broadcast.service';
+import { AdminBroadcastProcessor } from './admin-broadcast.processor';
 
 import {
   BoostCampaign,
@@ -35,7 +43,10 @@ import {
       { name: Comment.name, schema: CommentSchema },
       { name: BoostCampaign.name, schema: BoostCampaignSchema },
       { name: ActivitySnapshot.name, schema: ActivitySnapshotSchema },
+      { name: AdminBroadcast.name, schema: AdminBroadcastSchema },
     ]),
+    // The Bull root connection is configured in AppModule.
+    BullModule.registerQueue({ name: ADMIN_BROADCAST_QUEUE }),
     WalletModule,
     TransactionModule,
     RewardModule,
@@ -43,7 +54,13 @@ import {
     ChatModule,
   ],
   controllers: [AdminController, AdminMessageController],
-  providers: [AdminService, ActivitySnapshotCron, AdminMessageService],
+  providers: [
+    AdminService,
+    ActivitySnapshotCron,
+    AdminMessageService,
+    AdminBroadcastService,
+    AdminBroadcastProcessor,
+  ],
   exports: [AdminService],
 })
 export class AdminModule {}
