@@ -111,6 +111,15 @@ export class AdminController {
     return this.adminService.getDashboardStats();
   }
 
+  // Daily active-user history, newest first.
+  @Get('activity')
+  getActivity(@Query('days') days?: string) {
+    const parsed = days ? parseInt(days, 10) : 30;
+    return this.adminService.getActivityHistory(
+      Number.isFinite(parsed) ? parsed : 30,
+    );
+  }
+
   // ── Content moderation: reports ──────────────────────────────
   @Get('reports')
   getReports(

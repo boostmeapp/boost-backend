@@ -28,9 +28,14 @@ import { TransactionStatus } from '../../database/schemas/transaction/transactio
 import { ResolveReportDto, ResolveAction } from './dto/resolve-report.dto';
 import { CallAccountCleanupService } from '../call/call-account-cleanup.service';
 import { AppleAuthService } from '../auth/apple-auth.service';
+import { ActivitySnapshot } from '../../database/schemas/activity/activity-snapshot.schema';
 
 // 24h review SLA per App Store Guideline 1.2
 const SLA_MS = 24 * 60 * 60 * 1000;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+// The most history GET /admin/activity returns in one call.
+const MAX_ACTIVITY_DAYS = 365;
 
 @Injectable()
 export class AdminService {
@@ -41,6 +46,8 @@ export class AdminService {
     @InjectModel(Comment.name) private commentModel: Model<Comment>,
     @InjectModel(BoostCampaign.name)
     private campaignModel: Model<BoostCampaign>,
+    @InjectModel(ActivitySnapshot.name)
+    private activitySnapshotModel: Model<ActivitySnapshot>,
     private walletService: WalletService,
     private transactionService: TransactionService,
     private rewardService: RewardService,
@@ -386,11 +393,77 @@ export class AdminService {
     return { success: true, comment };
   }
 
+  // ── Active users ─────────────────────────────────────────────
+
+  /**
+   * Users seen in the last 24 hours, 7 days and 30 days, measured back from
+   * `now`. Rolling windows, so there is no timezone to argue about.
+   *
+   * "Seen" is `lastActiveAt`, which the JWT strategy stamps on an
+   * authenticated request at most once an hour, so a count can trail reality
+   * by up to an hour. Banned users are left out.
+   */
+  private async countActiveUsers(now: Date) {
+    const active = (days: number) =>
+      this.userModel.countDocuments({
+        lastActiveAt: { $gte: new Date(now.getTime() - days * DAY_MS) },
+        isBanned: { $ne: true },
+      });
+
+    const [daily, weekly, monthly] = await Promise.all([
+      active(1),
+      active(7),
+      active(30),
+    ]);
+
+    return { daily, weekly, monthly };
+  }
+
+  /**
+   * Stores the counts for the UTC day that has just ended. Meant to run
+   * shortly after midnight UTC; upserts by day, so running it twice updates
+   * the row instead of adding one.
+   */
+  async recordActivitySnapshot(now = new Date()) {
+    const day = new Date(now.getTime() - DAY_MS).toISOString().slice(0, 10);
+
+    const [{ daily, weekly, monthly }, totalUsers] = await Promise.all([
+      this.countActiveUsers(now),
+      this.userModel.countDocuments({}),
+    ]);
+
+    await this.activitySnapshotModel.updateOne(
+      { day },
+      { $set: { dau: daily, wau: weekly, mau: monthly, totalUsers } },
+      { upsert: true },
+    );
+
+    return { day, dau: daily, wau: weekly, mau: monthly, totalUsers };
+  }
+
+  /** Daily snapshots, newest first. */
+  async getActivityHistory(days = 30) {
+    const limit = Math.min(
+      Math.max(Math.floor(days) || 30, 1),
+      MAX_ACTIVITY_DAYS,
+    );
+
+    const snapshots = await this.activitySnapshotModel
+      .find({})
+      .sort({ day: -1 })
+      .limit(limit)
+      .select('-_id day dau wau mau totalUsers')
+      .lean();
+
+    return { data: snapshots };
+  }
+
   // ── Dashboard ────────────────────────────────────────────────
 
   async getDashboardStats() {
     const slaCutoff = new Date(Date.now() - SLA_MS);
     const fifteenMinsAgo = new Date(Date.now() - 15 * 60 * 1000);
+    const now = new Date();
 
     const [
       totalUsers,
@@ -403,6 +476,7 @@ export class AdminService {
       totalComments,
       pendingReports,
       overdueReports,
+      activeUsers,
     ] = await Promise.all([
       this.userModel.countDocuments({}),
       this.userModel.countDocuments({ isBanned: true }),
@@ -422,6 +496,7 @@ export class AdminService {
         status: ReportStatus.PENDING,
         createdAt: { $lt: slaCutoff },
       }),
+      this.countActiveUsers(now),
     ]);
 
     // Active online users (recent active or fallback to active non-banned)
@@ -444,6 +519,11 @@ export class AdminService {
       totalComments,
       pendingReports,
       overdueReports,
+      // New fields: older app builds do not read them.
+      dailyActiveUsers: activeUsers.daily,
+      weeklyActiveUsers: activeUsers.weekly,
+      monthlyActiveUsers: activeUsers.monthly,
+      activeUsersAsOf: now.toISOString(),
     };
   }
 }

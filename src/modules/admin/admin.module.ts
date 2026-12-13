@@ -12,6 +12,11 @@ import { Comment, CommentSchema } from '../comments/comment.schema';
 import { WalletModule } from '../wallet/wallet.module';
 import { TransactionModule } from '../transaction/transaction.module';
 import { RewardModule } from '../reward/reward.module';
+import {
+  ActivitySnapshot,
+  ActivitySnapshotSchema,
+} from '../../database/schemas/activity/activity-snapshot.schema';
+import { ActivitySnapshotCron } from './activity-snapshot.cron';
 
 import {
   BoostCampaign,
@@ -26,13 +31,14 @@ import {
       { name: Report.name, schema: ReportSchema },
       { name: Comment.name, schema: CommentSchema },
       { name: BoostCampaign.name, schema: BoostCampaignSchema },
+      { name: ActivitySnapshot.name, schema: ActivitySnapshotSchema },
     ]),
     WalletModule,
     TransactionModule,
     RewardModule,
   ],
   controllers: [AdminController],
-  providers: [AdminService],
+  providers: [AdminService, ActivitySnapshotCron],
   exports: [AdminService],
 })
 export class AdminModule {}
