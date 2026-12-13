@@ -96,6 +96,13 @@ export class Message extends Document {
   @Prop({ type: Boolean, default: false })
   isEdited: boolean;
 
+  /**
+   * Set when the message is one recipient's copy of an admin broadcast.
+   * Absent on every other message, including a single admin-to-user message.
+   */
+  @Prop({ type: Types.ObjectId, ref: 'AdminBroadcast' })
+  adminBroadcastId?: Types.ObjectId;
+
   createdAt: Date;
   updatedAt: Date;
 }

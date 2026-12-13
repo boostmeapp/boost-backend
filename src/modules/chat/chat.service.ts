@@ -490,6 +490,113 @@ export class ChatService {
   }
 
   /**
+   * A text message sent on the platform's behalf — an admin writing to a user
+   * — rather than typed into a thread.
+   *
+   * Differs from createMessage in three ways: it opens the conversation itself
+   * if there is none, it ignores blocks (a user must not be able to opt out of
+   * hearing from the platform by blocking an admin), and it un-archives the
+   * thread for the recipient so the message is not delivered out of sight.
+   *
+   * The stored message is an ordinary text message, so every app version
+   * renders it and the recipient can reply as usual.
+   */
+  async createSystemMessage(args: {
+    senderId: string;
+    recipientId: string;
+    text: string;
+    adminBroadcastId?: string;
+  }): Promise<{ message: any; conversationId: string }> {
+    const { senderId, recipientId, adminBroadcastId } = args;
+    const text = (args.text || '').trim();
+
+    if (!text) {
+      throw new BadRequestException('Message text cannot be empty');
+    }
+    if (
+      !Types.ObjectId.isValid(senderId) ||
+      !Types.ObjectId.isValid(recipientId)
+    ) {
+      throw new BadRequestException('Invalid user id');
+    }
+    if (senderId === recipientId) {
+      throw new BadRequestException('Sender and recipient are the same user');
+    }
+
+    const senderObj = new Types.ObjectId(senderId);
+    const recipientObj = new Types.ObjectId(recipientId);
+
+    let conversation = await this.conversationModel.findOne({
+      participants: { $all: [senderObj, recipientObj] },
+    });
+
+    if (!conversation) {
+      conversation = await this.conversationModel.create({
+        participants: [senderObj, recipientObj],
+        unreadCount: new Map([
+          [senderId, 0],
+          [recipientId, 0],
+        ]),
+      });
+    }
+
+    const conversationId = conversation._id.toString();
+
+    const message = await this.messageModel.create({
+      conversation: conversation._id,
+      sender: senderObj,
+      recipient: recipientObj,
+      text,
+      image: '',
+      isRead: false,
+      adminBroadcastId: adminBroadcastId
+        ? new Types.ObjectId(adminBroadcastId)
+        : undefined,
+    });
+
+    const populated = await this.messageModel
+      .findById(message._id)
+      .populate(
+        'sender',
+        'username firstName lastName name avatar profileImage',
+      )
+      .exec();
+
+    const resultObj: any = populated
+      ? populated.toObject()
+      : message.toObject();
+
+    conversation.lastMessage = {
+      text,
+      sender: senderObj,
+      createdAt: message.createdAt,
+    };
+
+    const unread = conversation.unreadCount ?? new Map<string, number>();
+    unread.set(recipientId, (unread.get(recipientId) || 0) + 1);
+    conversation.unreadCount = unread;
+    conversation.markModified('unreadCount');
+
+    conversation.archivedBy = (conversation.archivedBy || []).filter(
+      (id) => String(id) !== recipientId,
+    );
+
+    await conversation.save();
+
+    void this.notifyRecipient(
+      senderId,
+      recipientId,
+      conversationId,
+      resultObj,
+      {
+        text,
+      },
+    );
+
+    return { message: resultObj, conversationId };
+  }
+
+  /**
    * Record a call in its chat thread as a `call` system message, and update
    * the conversation preview. `text` is always a readable summary ("Missed
    * video call", "Voice call · 4:12") so app versions that predate call

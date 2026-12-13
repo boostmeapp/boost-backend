@@ -28,6 +28,7 @@ import { TransactionStatus } from '../../database/schemas/transaction/transactio
 import { ResolveReportDto, ResolveAction } from './dto/resolve-report.dto';
 import { CallAccountCleanupService } from '../call/call-account-cleanup.service';
 import { AppleAuthService } from '../auth/apple-auth.service';
+import { MediaUrlService } from '../../common/services/media-url.service';
 import { ActivitySnapshot } from '../../database/schemas/activity/activity-snapshot.schema';
 
 // 24h review SLA per App Store Guideline 1.2
@@ -53,10 +54,49 @@ export class AdminService {
     private rewardService: RewardService,
     private callAccountCleanup: CallAccountCleanupService,
     private appleAuthService: AppleAuthService,
+    private mediaUrl: MediaUrlService,
   ) {}
 
   async getAllUsers(): Promise<User[]> {
     return this.userModel.find().exec();
+  }
+
+  /**
+   * Find users by username, name or email. Returns only what a picker needs;
+   * getAllUsers stays as it is for the existing Users screen.
+   *
+   * An empty query lists the newest accounts, so the picker is not blank
+   * before anything is typed.
+   */
+  async searchUsers(q?: string, limit = 20) {
+    const take = Math.min(Math.max(Math.floor(limit) || 20, 1), 50);
+    const term = (q || '').trim().slice(0, 100);
+
+    const filter: Record<string, unknown> = {};
+    if (term) {
+      // Escaped: the term is user input and must match literally.
+      const rx = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [
+        { username: rx },
+        { firstName: rx },
+        { lastName: rx },
+        { email: rx },
+      ];
+    }
+
+    const users = await this.userModel
+      .find(filter)
+      .sort({ createdAt: -1 })
+      .limit(take)
+      .select('username firstName lastName email profileImage role isBanned')
+      .lean();
+
+    return {
+      data: users.map((u) => ({
+        ...u,
+        profileImage: this.mediaUrl.toUrl(u.profileImage),
+      })),
+    };
   }
 
   async deleteUser(userId: string): Promise<{ message: string }> {

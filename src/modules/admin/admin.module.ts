@@ -17,6 +17,9 @@ import {
   ActivitySnapshotSchema,
 } from '../../database/schemas/activity/activity-snapshot.schema';
 import { ActivitySnapshotCron } from './activity-snapshot.cron';
+import { ChatModule } from '../chat/chat.module';
+import { AdminMessageController } from './admin-message.controller';
+import { AdminMessageService } from './admin-message.service';
 
 import {
   BoostCampaign,
@@ -36,9 +39,11 @@ import {
     WalletModule,
     TransactionModule,
     RewardModule,
+    // Admin messages are delivered as chat messages.
+    ChatModule,
   ],
-  controllers: [AdminController],
-  providers: [AdminService, ActivitySnapshotCron],
+  controllers: [AdminController, AdminMessageController],
+  providers: [AdminService, ActivitySnapshotCron, AdminMessageService],
   exports: [AdminService],
 })
 export class AdminModule {}

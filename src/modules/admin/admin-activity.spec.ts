@@ -44,6 +44,7 @@ function serviceWith(userModel: any, snapshotModel: any = {}) {
     {} as any,
     {} as any,
     {} as any,
+    {} as any,
   );
 }
 

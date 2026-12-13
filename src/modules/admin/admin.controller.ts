@@ -28,6 +28,16 @@ export class AdminController {
     return this.adminService.getAllUsers();
   }
 
+  // A short list for picking a user, e.g. the recipient of an admin message.
+  @Get('users/search')
+  searchUsers(@Query('q') q?: string, @Query('limit') limit?: string) {
+    const parsed = limit ? parseInt(limit, 10) : 20;
+    return this.adminService.searchUsers(
+      q,
+      Number.isFinite(parsed) ? parsed : 20,
+    );
+  }
+
   @Delete('users/:id')
   @HttpCode(HttpStatus.OK)
   deleteUser(@Param('id') id: string) {
