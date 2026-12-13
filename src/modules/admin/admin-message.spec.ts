@@ -6,6 +6,7 @@ import { Types } from 'mongoose';
 import { ChatService } from '../chat/chat.service';
 import { AdminMessageService } from './admin-message.service';
 import { SendAdminMessageDto } from './dto/send-admin-message.dto';
+import { openPrivacy } from '../../common/services/privacy.service.stub';
 
 const ADMIN = new Types.ObjectId().toString();
 const USER = new Types.ObjectId().toString();
@@ -68,6 +69,7 @@ function chatServiceWith(existing: ReturnType<typeof conversationDoc> | null) {
     { toUrl: (v: string) => v } as any,
     notifications as any,
     presence as any,
+    openPrivacy() as any,
   );
 
   return {

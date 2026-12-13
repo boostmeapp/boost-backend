@@ -1,3 +1,4 @@
+import { PrivacyService, PRIVATE_ACCOUNT_CODE } from '../../common/services/privacy.service';
 import {
   Injectable,
   Logger,
@@ -50,6 +51,7 @@ export class ChatService {
     private readonly mediaUrl: MediaUrlService,
     private readonly notificationService: NotificationService,
     private readonly presence: ChatPresenceService,
+    private readonly privacy: PrivacyService,
   ) {}
 
   /**
@@ -243,6 +245,19 @@ export class ChatService {
       .populate('participants', 'username firstName lastName name avatar profileImage isVerified');
 
     if (!conversation) {
+      // Only an approved follower may open a new chat with a private account.
+      // A conversation that already exists carries on (found above), so going
+      // private never cuts off someone the owner was already talking to.
+      if (
+        targetUser.isPrivate === true &&
+        !(await this.privacy.canViewContent(currentUserId, targetUserId))
+      ) {
+        throw new ForbiddenException({
+          message: 'This account is private. Follow them to send a message.',
+          code: PRIVATE_ACCOUNT_CODE,
+        });
+      }
+
       conversation = await this.conversationModel.create({
         participants: [userA, userB],
         unreadCount: new Map([

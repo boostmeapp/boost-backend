@@ -56,7 +56,7 @@ export class CallAuthorizationService {
     const ids = [callerId, calleeId].filter((id) => Types.ObjectId.isValid(id));
     const users = await this.userModel
       .find({ _id: { $in: ids.map((id) => new Types.ObjectId(id)) } })
-      .select('_id isActive isBanned callingRestricted callPrivacy')
+      .select('_id isActive isBanned callingRestricted callPrivacy isPrivate')
       .lean();
     const caller = users.find((u) => String(u._id) === callerId);
     const callee = users.find((u) => String(u._id) === calleeId);
@@ -98,7 +98,14 @@ export class CallAuthorizationService {
 
     // 5. The callee's own "Who can call me". After the block check, so a
     //    blocked caller always sees USER_UNAVAILABLE, never this.
-    const privacy = (callee!.callPrivacy as CallPrivacy) ?? CallPrivacy.MutualFollows;
+    //    A private account never takes calls from strangers: "everyone" is
+    //    read as "mutual follows" for as long as the account is private.
+    const calleeIsPrivate = callee!.isPrivate === true;
+    const chosen = (callee!.callPrivacy as CallPrivacy) ?? CallPrivacy.MutualFollows;
+    const privacy =
+      calleeIsPrivate && chosen === CallPrivacy.Everyone
+        ? CallPrivacy.MutualFollows
+        : chosen;
     if (privacy === CallPrivacy.Nobody) {
       this.deny(
         callerId,
@@ -112,7 +119,7 @@ export class CallAuthorizationService {
     // 6. Relationship requirement — the app-wide policy, which a callee can
     //    relax for themselves by choosing "everyone".
     if (
-      CALL_POLICY.requireMutualFollow &&
+      (CALL_POLICY.requireMutualFollow || calleeIsPrivate) &&
       privacy !== CallPrivacy.Everyone &&
       !(await this.isMutualFollow(callerId, calleeId))
     ) {

@@ -10,6 +10,7 @@ import {
   VOICE_NOTE_PREVIEW_TEXT,
   VoiceNoteException,
 } from './voice-note.constants';
+import { openPrivacy } from '../../common/services/privacy.service.stub';
 
 const SENDER = new Types.ObjectId().toString();
 const RECIPIENT = new Types.ObjectId().toString();
@@ -81,6 +82,7 @@ function build(opts: { head?: any; blocked?: boolean } = {}) {
     { toUrl: (v: string) => v } as any,
     notifications as any,
     { isViewing: () => false } as any,
+    openPrivacy() as any,
   );
 
   const send = (audio: any, text = '', image?: string) =>
@@ -250,6 +252,7 @@ describe('voice notes: editing', () => {
       {} as any,
       {} as any,
       {} as any,
+      openPrivacy() as any,
     );
 
   const messageOf = (type?: string) => ({

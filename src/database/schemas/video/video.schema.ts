@@ -15,6 +15,24 @@ export enum ModerationStatus {
   REMOVED = 'removed', // hidden by admin / auto-moderation
 }
 
+// A post is either a video or a single photo. Both live in `videos` so likes,
+// comments, shares, reports, boosts and the feed work on either without a
+// second code path. Rows written before photo posts existed have no
+// `mediaType`; every reader treats a missing value as a video.
+export enum MediaType {
+  VIDEO = 'video',
+  IMAGE = 'image',
+}
+
+// Who may see a post. Copied from the owner's account setting when the post is
+// created, and rewritten for all of their posts when they change it, so a feed
+// query can filter on the post without looking up its author. A missing value
+// means public: that is every row from before private accounts existed.
+export enum PostAudience {
+  PUBLIC = 'public',
+  FOLLOWERS = 'followers',
+}
+
 // HLS chunk info
 export class VideoChunk {
   
@@ -64,12 +82,35 @@ export class Video extends Document {
   @Prop()
   thumbnailKey?: string;
 
-  @Prop({ required: true })
-  duration: number; // Total duration in seconds
+  @Prop({ type: String, enum: MediaType, default: MediaType.VIDEO })
+  mediaType: MediaType;
+
+  @Prop({ type: String, enum: PostAudience, default: PostAudience.PUBLIC })
+  audience: PostAudience;
+
+  // Photo posts only: the S3 key of the photo, and its pixel size so a client
+  // can lay the post out before the image has loaded.
+  @Prop()
+  imageKey?: string;
+
+  @Prop()
+  imageWidth?: number;
+
+  @Prop()
+  imageHeight?: number;
+
+  // Seconds. Always 0 for a photo.
+  @Prop({ default: 0 })
+  duration: number;
 
   // S3 Storage
-  @Prop({ required: true })
-  rawVideoKey: string; // Original upload key in S3
+  // Original upload key in S3. A photo post has none.
+  @Prop({
+    required: function (this: Video) {
+      return this.mediaType !== MediaType.IMAGE;
+    },
+  })
+  rawVideoKey?: string;
 
   @Prop()
   processedVideoKey?: string; // Processed video folder key

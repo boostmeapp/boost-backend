@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { VideoService } from './video.service';
+import { openPrivacy } from '../../common/services/privacy.service.stub';
 
 /**
  * Share counting only: one per signed-in user per video, none for guests.
@@ -27,6 +28,7 @@ function setup(opts: { duplicate?: boolean; shareCount?: number } = {}) {
     {} as any, // followsService
     {} as any, // mediaUrl
     {} as any, // uploadService
+    openPrivacy() as any,
   );
 
   return { service, videoModel, videoShareModel };

@@ -8,6 +8,7 @@ import {
   Delete,
   UseGuards,
   Query,
+  Headers,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
@@ -16,6 +17,10 @@ import { CreateVideoDto, UpdateVideoDto } from './dto';
 import { JwtAuthGuard, OptionalJwtAuthGuard } from '../../common/guards';
 import { CurrentUser, Public } from '../../common/decorators';
 import { User } from '../../database/schemas/user/user.schema';
+import {
+  MEDIA_SUPPORT_HEADER,
+  supportsImagePosts,
+} from '../../common/utils/media-support.util';
 
 
 @Controller('videos')
@@ -37,6 +42,7 @@ export class VideoController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('processingStatus') processingStatus?: string,
+    @Headers(MEDIA_SUPPORT_HEADER) mediaSupport?: string,
   ) {
     const pageNum = page ? parseInt(page, 10) : 1;
     const limitNum = limit ? parseInt(limit, 10) : 20;
@@ -44,7 +50,13 @@ export class VideoController {
     const filters: any = {};
     if (processingStatus) filters.processingStatus = processingStatus;
 
-    return this.videoService.findAll(pageNum, limitNum, { userId: user.id, ...filters }, user.id);
+    return this.videoService.findAll(
+      pageNum,
+      limitNum,
+      { userId: user.id, ...filters },
+      user.id,
+      supportsImagePosts(mediaSupport),
+    );
   }
 
   // Public, but richer for a signed-in viewer (hasLiked + isFollowing).

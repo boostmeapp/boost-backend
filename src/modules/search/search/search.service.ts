@@ -3,6 +3,8 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, PipelineStage, Types } from 'mongoose';
 import { Video, User, ModerationStatus } from 'src/database/schemas';
 import { SearchType } from './dto';
+import { mediaTypeFilter } from '../../../common/utils/media-support.util';
+import { PrivacyService } from '../../../common/services/privacy.service';
 
 /**
  * A term goes straight into a regular expression, so every character the user
@@ -67,6 +69,7 @@ export class SearchService {
   constructor(
     @InjectModel(Video.name) private videoModel: Model<Video>,
     @InjectModel(User.name) private userModel: Model<User>,
+    private readonly privacy: PrivacyService,
   ) {}
 
   /**
@@ -81,6 +84,7 @@ export class SearchService {
   async search(
     args: { q: string; type?: SearchType; page?: number; limit?: number },
     viewerId?: string,
+    includeImages = false,
   ): Promise<SearchResult> {
     const query = (args.q || '').trim();
     const page = Math.max(1, args.page || 1);
@@ -105,7 +109,9 @@ export class SearchService {
 
     const [users, videos] = await Promise.all([
       userSlots > 0 ? this.findUsers(query, page, userSlots, hidden) : empty,
-      videoSlots > 0 ? this.findVideos(query, page, videoSlots, hidden) : empty,
+      videoSlots > 0
+        ? this.findVideos(query, page, videoSlots, hidden, includeImages, viewerId)
+        : empty,
     ]);
 
     // People first: someone typing a name is usually looking for the person,
@@ -259,6 +265,8 @@ export class SearchService {
     page: number,
     limit: number,
     hidden: Types.ObjectId[],
+    includeImages = false,
+    viewerId?: string,
   ): Promise<Slice> {
     const term = query.replace(/^#/, '');
     const anywhere = new RegExp(escapeRegex(term), 'i');
@@ -266,6 +274,9 @@ export class SearchService {
     const match: Record<string, unknown> = {
       processingStatus: 'ready',
       moderationStatus: { $ne: ModerationStatus.REMOVED },
+      ...mediaTypeFilter(includeImages),
+      // A private account's posts are found only by its approved followers.
+      $and: [await this.privacy.audienceFilter(viewerId)],
       $or: [
         { title: anywhere },
         { caption: anywhere },
@@ -283,7 +294,8 @@ export class SearchService {
       .limit(limit + 1)
       .populate('user', 'firstName lastName profileImage username')
       .select(
-        'title caption description tags thumbnailUrl rawVideoKey duration viewCount likeCount commentCount user createdAt',
+        'title caption description tags thumbnailUrl rawVideoKey duration viewCount likeCount commentCount user createdAt ' +
+          'mediaType imageWidth imageHeight',
       )
       .lean()) as unknown as LeanRow[];
 
@@ -337,6 +349,8 @@ export class SearchService {
     const visible = {
       processingStatus: 'ready',
       moderationStatus: { $ne: ModerationStatus.REMOVED },
+      // Trending is the same for everyone, so it counts public posts only.
+      ...this.privacy.publicAudienceFilter(),
       tags: { $exists: true, $ne: [] },
     };
 

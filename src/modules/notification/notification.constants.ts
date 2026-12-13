@@ -5,6 +5,10 @@
 
 export enum NotificationType {
   Follow = 'Follow',
+  // Someone asked to follow a private account.
+  FollowRequest = 'FollowRequest',
+  // A private account approved your request.
+  FollowAccepted = 'FollowAccepted',
   Like = 'Like',
   Comment = 'Comment',
   CommentLike = 'CommentLike',

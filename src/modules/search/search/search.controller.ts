@@ -1,9 +1,13 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Headers, Query, UseGuards } from '@nestjs/common';
 import { OptionalJwtAuthGuard } from '../../../common/guards';
 import { CurrentUser } from '../../../common/decorators';
 import { User } from '../../../database/schemas/user/user.schema';
 import { SearchService } from './search.service';
 import { SearchQueryDto } from './dto';
+import {
+  MEDIA_SUPPORT_HEADER,
+  supportsImagePosts,
+} from '../../../common/utils/media-support.util';
 
 @Controller('search')
 export class SearchController {
@@ -19,8 +23,16 @@ export class SearchController {
    */
   @UseGuards(OptionalJwtAuthGuard)
   @Get()
-  search(@Query() query: SearchQueryDto, @CurrentUser() user?: User) {
-    return this.searchService.search(query, user?._id?.toString());
+  search(
+    @Query() query: SearchQueryDto,
+    @CurrentUser() user?: User,
+    @Headers(MEDIA_SUPPORT_HEADER) mediaSupport?: string,
+  ) {
+    return this.searchService.search(
+      query,
+      user?._id?.toString(),
+      supportsImagePosts(mediaSupport),
+    );
   }
 
   /**

@@ -1,3 +1,4 @@
+import { PrivacyService } from '../../common/services/privacy.service';
 import {
   Injectable,
   NotFoundException,
@@ -33,6 +34,7 @@ export class CommentsService {
     @InjectModel(User.name) private userModel: Model<User>,
     private readonly notificationService: NotificationService,
     private readonly boostEngagement: BoostEngagementService,
+    private readonly privacy: PrivacyService,
   ) {}
 
   /**
@@ -202,6 +204,10 @@ export class CommentsService {
 
     const video = await this.videoModel.findById(dto.videoId);
     if (!video) throw new NotFoundException('Video not found');
+    // Commenting needs the same access as seeing the post.
+    if (!(await this.privacy.canViewPost(userId, video))) {
+      throw new NotFoundException('Video not found');
+    }
 
     // Two levels only: replying to a reply attaches to its parent comment,
     // so a thread can never nest deeper than comment → replies.
@@ -251,6 +257,15 @@ async getVideoComments(
   limit = 20,
   userId?: string,
 ): Promise<CommentResponse[]> {
+  // The comments of a private account's post are as private as the post.
+  if (Types.ObjectId.isValid(videoId)) {
+    const post = await this.videoModel
+      .findById(videoId)
+      .select('user audience')
+      .lean();
+    if (post && !(await this.privacy.canViewPost(userId, post))) return [];
+  }
+
   const comments = await this.commentModel
     .find({
       video: videoId,

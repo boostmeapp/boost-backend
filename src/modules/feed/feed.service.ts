@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import type { PaginateModel, Model } from 'mongoose';
-import { Video, ModerationStatus } from '../../database/schemas/video/video.schema';
+import {
+  Video,
+  ModerationStatus,
+  MediaType,
+} from '../../database/schemas/video/video.schema';
+import { mediaTypeFilter } from '../../common/utils/media-support.util';
+import { PrivacyService } from '../../common/services/privacy.service';
 import { LikesService } from '../likes/likes.service';
 import { Follow } from '../../database/schemas/follow/follow.schema';
 import { User } from '../../database/schemas/user/user.schema';
@@ -23,12 +29,14 @@ constructor(
   private mediaUrl: MediaUrlService,
   private boostDelivery: BoostDeliveryService,
   @InjectModel(BoostCampaign.name) private campaignModel: Model<BoostCampaign>,
+  private privacy: PrivacyService,
 ) {}
 
   /** Fields the mobile client actually reads. Everything else stays on the server. */
   private static readonly FEED_PROJECTION =
     'user title description tags likeCount commentCount shareCount viewCount ' +
-    'duration rawVideoKey thumbnailUrl thumbnailKey isBoosted createdAt';
+    'duration rawVideoKey thumbnailUrl thumbnailKey isBoosted createdAt ' +
+    'mediaType imageKey imageWidth imageHeight';
 
   private static readonly USER_PROJECTION =
     'firstName lastName username profileImage';
@@ -73,7 +81,16 @@ constructor(
       isBoosted: video.isBoosted,
       createdAt: video.createdAt,
 
+      // 'video' or 'image'. Rows from before photo posts have no value.
+      mediaType: video.mediaType || MediaType.VIDEO,
+
+      // Photo posts only: the photo and its pixel size. Null for a video.
+      imageUrl: this.mediaUrl.toUrl(video.imageKey),
+      imageWidth: video.imageWidth ?? null,
+      imageHeight: video.imageHeight ?? null,
+
       // Absolute and playable. The client no longer composes URLs.
+      // Null for a photo post.
       videoUrl: this.mediaUrl.toUrl(video.rawVideoKey),
       thumbnailUrl: this.mediaUrl.toUrl(video.thumbnailKey || video.thumbnailUrl),
 
@@ -163,7 +180,11 @@ private async getBlockedUserIds(userId?: string): Promise<Types.ObjectId[]> {
   return (user?.blockedUsers as Types.ObjectId[]) || [];
 }
 
-async getFollowingFeed(userId: string, query: FeedQueryDto) {
+async getFollowingFeed(
+  userId: string,
+  query: FeedQueryDto,
+  includeImages = false,
+) {
   const followingDocs = await this.followModel
     .find({ follower: new Types.ObjectId(userId) })
     .select('following')
@@ -197,6 +218,7 @@ async getFollowingFeed(userId: string, query: FeedQueryDto) {
       user: { $in: visibleFollowingIds },
       processingStatus: 'ready',
       moderationStatus: { $ne: ModerationStatus.REMOVED },
+      ...mediaTypeFilter(includeImages),
     },
     query,
     userId,
@@ -204,9 +226,13 @@ async getFollowingFeed(userId: string, query: FeedQueryDto) {
 }
 
 /** Browse live promotions. View qualification remains in VideoViewsService. */
-async getBoostedFeed(query: FeedQueryDto, userId?: string) {
+async getBoostedFeed(
+  query: FeedQueryDto,
+  userId?: string,
+  includeImages = false,
+) {
   const now = new Date();
-  const [videoIds, blockedIds] = await Promise.all([
+  const [videoIds, blockedIds, audience] = await Promise.all([
     this.campaignModel.distinct('video', {
       status: CampaignStatus.ACTIVE,
       startAt: { $lte: now },
@@ -214,14 +240,18 @@ async getBoostedFeed(query: FeedQueryDto, userId?: string) {
       $expr: { $lt: ['$deliveredViews', '$targetViews'] },
     }),
     this.getBlockedUserIds(userId),
+    this.privacy.audienceFilter(userId),
   ]);
 
   return this.paginate(
     {
       _id: { $in: videoIds },
+      // Posts of private accounts reach their approved followers only.
+      $and: [audience],
       isBoosted: true,
       processingStatus: 'ready',
       moderationStatus: { $ne: ModerationStatus.REMOVED },
+      ...mediaTypeFilter(includeImages),
       ...(blockedIds.length ? { user: { $nin: blockedIds } } : {}),
     },
     query,
@@ -229,19 +259,28 @@ async getBoostedFeed(query: FeedQueryDto, userId?: string) {
   );
 }
 
-async getGlobalFeed(query: FeedQueryDto, userId?: string) {
+async getGlobalFeed(
+  query: FeedQueryDto,
+  userId?: string,
+  includeImages = false,
+) {
   const blockedIds = await this.getBlockedUserIds(userId);
 
   const base: any = {
     processingStatus: 'ready',
     moderationStatus: { $ne: ModerationStatus.REMOVED },
+    ...mediaTypeFilter(includeImages),
+    // Posts of private accounts reach their approved followers only.
+    $and: [await this.privacy.audienceFilter(userId)],
   };
   if (blockedIds.length) {
     base.user = { $nin: blockedIds };
   }
 
   const page = await this.paginate(base, query, userId);
-  if (userId && page.docs.length) await this.injectBoosts(page, userId);
+  if (userId && page.docs.length) {
+    await this.injectBoosts(page, userId, includeImages);
+  }
   return page;
 }
 
@@ -251,17 +290,26 @@ async getGlobalFeed(query: FeedQueryDto, userId?: string) {
    * organic rows, so injection doesn't disturb pagination. Signed-in only —
    * guests can't be frequency-capped or counted.
    */
-  private async injectBoosts(page: { docs: any[] }, viewerId: string) {
+  private async injectBoosts(
+    page: { docs: any[] },
+    viewerId: string,
+    includeImages = false,
+  ) {
     const every = BOOST_CONFIG.BOOST_SLOT_EVERY;
     const slots = Math.max(1, Math.floor(page.docs.length / (every - 1)));
 
-    const picks = await this.boostDelivery.pickForViewer(
+    const picked = await this.boostDelivery.pickForViewer(
       viewerId,
       slots,
       [],
       FeedService.FEED_PROJECTION,
       FeedService.USER_PROJECTION,
     );
+    // A boosted photo is not served to a build that cannot show it — and is
+    // not recorded as an impression there either, since it was never seen.
+    const picks = includeImages
+      ? picked
+      : picked.filter((p) => p.video?.mediaType !== MediaType.IMAGE);
     if (!picks.length) return;
 
     const likedMap = await this.likesService.hasUserLikedVideos(

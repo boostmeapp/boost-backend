@@ -237,4 +237,38 @@ export class UploadController {
     return { success: true, url, key };
   }
 
+  // The photo of a photo post. Returns the key that POST /videos takes as
+  // `imageKey`; the post itself is only created by that call.
+  @Post('post-image')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 3 * 1024 * 1024 }, // 3MB — matches MAX_POST_IMAGE_UPLOAD_SIZE
+      fileFilter: (_, file, cb) => {
+        if (!file.mimetype.startsWith('image/')) {
+          return cb(
+            new BadRequestException('Only image files allowed'),
+            false,
+          );
+        }
+        cb(null, true);
+      },
+    }),
+  )
+  async uploadPostImage(
+    @CurrentUser() user: User,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException('Image file is required');
+    }
+
+    const { url, key } = await this.uploadService.uploadFile(
+      user.id,
+      UploadType.POST_IMAGE,
+      file,
+    );
+
+    return { success: true, url, key };
+  }
 }

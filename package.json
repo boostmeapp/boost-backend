@@ -25,7 +25,8 @@
     "script:transfer": "ts-node -r tsconfig-paths/register scripts/test-transfer.ts",
     "script:simple-transfer": "ts-node -r tsconfig-paths/register scripts/simple-transfer.ts",
     "script:setup-payout-test": "ts-node -r tsconfig-paths/register scripts/setup-payout-test.ts",
-    "script:check-balance": "ts-node -r tsconfig-paths/register scripts/check-balance.ts"
+    "script:check-balance": "ts-node -r tsconfig-paths/register scripts/check-balance.ts",
+    "script:smoke-photo-privacy": "ts-node -r tsconfig-paths/register scripts/smoke-photo-privacy.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.948.0",

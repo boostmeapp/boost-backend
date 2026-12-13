@@ -1,18 +1,19 @@
-import { Test, TestingModule } from '@nestjs/testing';
 import { SearchController } from './search.controller';
 
 describe('SearchController', () => {
-  let controller: SearchController;
+  const search = jest.fn(async () => ({ items: [] }));
+  const controller = new SearchController({ search } as any);
 
-  beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      controllers: [SearchController],
-    }).compile();
+  beforeEach(() => search.mockClear());
 
-    controller = module.get<SearchController>(SearchController);
+  it('passes the viewer and photo support through to the service', async () => {
+    const user = { _id: { toString: () => 'viewer-1' } } as any;
+    await controller.search({ q: 'dance' } as any, user, 'image');
+    expect(search).toHaveBeenCalledWith({ q: 'dance' }, 'viewer-1', true);
   });
 
-  it('should be defined', () => {
-    expect(controller).toBeDefined();
+  it('treats a request without the header as a build that cannot show photos', async () => {
+    await controller.search({ q: 'dance' } as any, undefined, undefined);
+    expect(search).toHaveBeenCalledWith({ q: 'dance' }, undefined, false);
   });
 });

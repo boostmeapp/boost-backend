@@ -9,6 +9,7 @@ import {
   TargetAge,
   TargetGender,
 } from '../../database/schemas/boost-campaign/boost-campaign.schema';
+import { openPrivacy } from '../../common/services/privacy.service.stub';
 
 const targeting = {
   audienceSize: AudienceSize.BALANCED,
@@ -56,6 +57,7 @@ function setup(
     redis as any,
     { toUrl: (v: string) => v } as any,
     rewards as any,
+    openPrivacy() as any,
   );
 
   return { service, campaignModel, videoModel, coins, notifications, rewards };

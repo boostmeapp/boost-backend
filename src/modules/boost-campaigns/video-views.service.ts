@@ -19,6 +19,7 @@ import { RedisService } from '../redis/redis.service';
 import { BOOST_CONFIG } from './boost-campaigns.config';
 import { BoostCampaignsService } from './boost-campaigns.service';
 import { BoostTargetingService } from './boost-targeting.service';
+import { PrivacyService } from '../../common/services/privacy.service';
 
 const VIEW_DEDUPE_SECONDS = 24 * 3600;
 const WATCH_SLACK_SECONDS = 5;
@@ -50,6 +51,7 @@ export class VideoViewsService {
     private readonly campaigns: BoostCampaignsService,
     private readonly targeting: BoostTargetingService,
     private readonly redis: RedisService,
+    private readonly privacy: PrivacyService,
   ) {}
 
   async report(
@@ -67,10 +69,12 @@ export class VideoViewsService {
 
       const video = await this.videoModel
         .findById(videoId)
-        .select('user duration moderationStatus')
+        .select('user duration moderationStatus audience')
         .lean();
       if (!video || video.moderationStatus === ModerationStatus.REMOVED) return;
       if (viewerId && String(video.user) === viewerId) return; // own views don't count
+      // Nobody can have watched a post they are not allowed to see.
+      if (!(await this.privacy.canViewPost(viewerId, video))) return;
 
       const duration = Number(video.duration) || 0;
       const threshold =

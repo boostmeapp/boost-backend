@@ -197,6 +197,8 @@ export class AuthService {
           firstName: identity.firstName,
           lastName: identity.lastName,
           isPrivateEmail: !!identity.isPrivateEmail,
+          // New accounts start private.
+          isPrivate: true,
           // No password: this account signs in with its provider until the user
           // sets one through the forgot-password flow.
           isEmailVerified: true,

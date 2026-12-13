@@ -93,6 +93,16 @@ export class User extends Document {
   @Prop()
   callingDeviceClaimedAt?: Date;
 
+  // A private account: only approved followers see its posts, stories and
+  // follower lists, and following it takes a request the owner approves.
+  //
+  // Deliberately has NO schema default. Accounts are created private by the
+  // signup code setting this to true; accounts from before the feature have no
+  // value and stay public. A default here would be applied in memory to those
+  // old accounts and written back the next time one is saved.
+  @Prop({ type: Boolean })
+  isPrivate?: boolean;
+
   // Missed calls after this count toward the missed-call badge.
   @Prop()
   callsSeenAt?: Date;

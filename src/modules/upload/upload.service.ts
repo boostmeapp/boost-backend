@@ -39,6 +39,9 @@ export class UploadService {
   readonly MAX_VIDEO_UPLOAD_SIZE = 100 * 1024 * 1024; // 100MB
   // Clients compress before uploading, so anything larger is a client that did not.
   readonly MAX_IMAGE_UPLOAD_SIZE = 1 * 1024 * 1024; // 1MB
+  // The photo of a photo post. It is the content rather than a cover, so it
+  // gets more room than the other images: a 2048px JPEG lands well inside this.
+  readonly MAX_POST_IMAGE_UPLOAD_SIZE = 3 * 1024 * 1024; // 3MB
   // A voice note: two minutes of mono AAC is well under 1MB at speech bitrates.
   readonly MAX_AUDIO_UPLOAD_SIZE = 2 * 1024 * 1024; // 2MB
   // What a voice note is stored as, whatever label the device put on it.
@@ -199,6 +202,10 @@ export class UploadService {
         return `videos/${userId}/${timestamp}-${randomId}.${extension}`;
       case UploadType.THUMBNAIL:
         return `thumbnails/${userId}/${timestamp}-${randomId}.${extension}`;
+      // Shares the thumbnails/ prefix with video covers, so no IAM, bucket
+      // policy or CDN change is needed to serve a photo post.
+      case UploadType.POST_IMAGE:
+        return `thumbnails/${userId}/${timestamp}-${randomId}.${extension}`;
       case UploadType.PROFILE_IMAGE:
         return `profiles/${userId}/${timestamp}-${randomId}.${extension}`;
       // Shares the profiles/ prefix with the avatar: both are profile media,
@@ -245,6 +252,14 @@ export class UploadService {
         if (fileSize > this.MAX_IMAGE_UPLOAD_SIZE) {
           throw new BadRequestException(
             `Image file too large. Maximum size: ${this.MAX_IMAGE_UPLOAD_SIZE / 1024 / 1024}MB`,
+          );
+        }
+        break;
+
+      case UploadType.POST_IMAGE:
+        if (fileSize > this.MAX_POST_IMAGE_UPLOAD_SIZE) {
+          throw new BadRequestException(
+            `Image file too large. Maximum size: ${this.MAX_POST_IMAGE_UPLOAD_SIZE / 1024 / 1024}MB`,
           );
         }
         break;

@@ -1,3 +1,4 @@
+import { PrivacyService } from '../../common/services/privacy.service';
 import {
   BadRequestException,
   ConflictException,
@@ -69,6 +70,7 @@ export class BoostCampaignsService {
     private readonly redis: RedisService,
     private readonly mediaUrl: MediaUrlService,
     private readonly rewardService: RewardService,
+    private readonly privacy: PrivacyService,
   ) {}
 
   /* ------------------------------------------------------------------ */
@@ -195,6 +197,9 @@ export class BoostCampaignsService {
     if (!video) throw new NotFoundException('VIDEO_NOT_FOUND');
     if (String(video.user) !== ownerId)
       throw new ForbiddenException('NOT_VIDEO_OWNER');
+    // A boost is delivered to people who do not follow the account.
+    if (await this.privacy.isPrivateAccount(ownerId))
+      throw new ForbiddenException('PRIVATE_ACCOUNT');
     if (
       video.processingStatus !== VideoProcessingStatus.READY ||
       video.moderationStatus === ModerationStatus.REMOVED

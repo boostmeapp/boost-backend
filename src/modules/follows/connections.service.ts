@@ -5,6 +5,7 @@ import { Model, PipelineStage, Types } from 'mongoose';
 import { Follow } from '../../database/schemas/follow/follow.schema';
 import { User } from '../../database/schemas/user/user.schema';
 import { MediaUrlService } from '../../common/services/media-url.service';
+import { PrivacyService } from '../../common/services/privacy.service';
 import { displayName } from '../../common/utils/display-name.util';
 
 /** One row of a followers / following / mutuals / suggested list. */
@@ -49,10 +50,13 @@ export class ConnectionsService {
     @InjectModel(Follow.name) private readonly followModel: Model<Follow>,
     @InjectModel(User.name) private readonly userModel: Model<User>,
     private readonly mediaUrl: MediaUrlService,
+    private readonly privacy: PrivacyService,
   ) {}
 
   /** People who follow `userId`. */
   async getFollowers(userId: string, viewerId: string | undefined, query: PageQuery) {
+    // A private account's lists are for its approved followers.
+    await this.privacy.assertCanViewContent(viewerId, userId);
     const target = this.objectId(userId);
 
     return this.runFollowPipeline(
@@ -64,6 +68,7 @@ export class ConnectionsService {
 
   /** People `userId` follows. */
   async getFollowing(userId: string, viewerId: string | undefined, query: PageQuery) {
+    await this.privacy.assertCanViewContent(viewerId, userId);
     const target = this.objectId(userId);
 
     return this.runFollowPipeline(
@@ -78,6 +83,7 @@ export class ConnectionsService {
    * "Followed by Ahsan, Irshad and others" list on someone else's profile.
    */
   async getMutuals(userId: string, viewerId: string | undefined, query: PageQuery) {
+    await this.privacy.assertCanViewContent(viewerId, userId);
     const target = this.objectId(userId);
 
     if (!viewerId || String(userId) === String(viewerId)) {

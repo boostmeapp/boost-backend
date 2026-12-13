@@ -13,6 +13,7 @@ import { BoostView } from '../../database/schemas/boost-campaign/boost-view.sche
 import { User } from '../../database/schemas/user/user.schema';
 import {
   ModerationStatus,
+  PostAudience,
   Video,
   VideoProcessingStatus,
 } from '../../database/schemas/video/video.schema';
@@ -148,6 +149,9 @@ export class BoostDeliveryService {
           _id: { $in: chosen.map((c) => new Types.ObjectId(c.video)) },
           processingStatus: VideoProcessingStatus.READY,
           moderationStatus: { $ne: ModerationStatus.REMOVED },
+          // A boost slot is shown to non-followers, so a post that has gone
+          // followers-only is never served in one.
+          audience: { $ne: PostAudience.FOLLOWERS },
         })
         .select(videoProjection)
         .populate('user', userProjection)

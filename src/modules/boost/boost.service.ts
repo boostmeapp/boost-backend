@@ -1,3 +1,4 @@
+import { PrivacyService } from '../../common/services/privacy.service';
 import {
   Injectable,
   NotFoundException,
@@ -62,7 +63,17 @@ export class BoostService implements OnModuleInit {
     private rewardService: RewardService,
     private iapValidationService: IapValidationService,
     private coinsService: CoinsService,
+    private privacy: PrivacyService,
   ) {}
+
+  /** A boost is shown to non-followers, which a private account does not allow. */
+  private async assertPublicAccount(userId: string): Promise<void> {
+    if (await this.privacy.isPrivateAccount(userId)) {
+      throw new BadRequestException(
+        'Make your account public to boost a post.',
+      );
+    }
+  }
 
   async onModuleInit() {
     const count = await this.boostProductModel.estimatedDocumentCount();
@@ -93,6 +104,7 @@ export class BoostService implements OnModuleInit {
     if (video.user.toString() !== userId) {
       throw new BadRequestException('You can only boost your own videos');
     }
+    await this.assertPublicAccount(userId);
 
     // Check if video is already boosted
     const existingBoost = await this.boostModel
@@ -318,6 +330,7 @@ export class BoostService implements OnModuleInit {
     if (video.user.toString() !== userId) {
       throw new BadRequestException('You can only boost your own videos');
     }
+    await this.assertPublicAccount(userId);
 
     // 1) Verify the receipt with Apple/Google
     const storeProductId =
@@ -446,6 +459,7 @@ export class BoostService implements OnModuleInit {
     if (video.user.toString() !== userId) {
       throw new BadRequestException('You can only promote your own videos');
     }
+    await this.assertPublicAccount(userId);
 
     const quote = this.quotePromotion(budgetPerDay, durationDays);
 

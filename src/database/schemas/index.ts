@@ -23,3 +23,4 @@ export * from './story/story.schema';
 export * from './story/story-view.schema';
 export * from './activity/activity-snapshot.schema';
 export * from './admin/admin-broadcast.schema';
+export * from './follow/follow-request.schema';

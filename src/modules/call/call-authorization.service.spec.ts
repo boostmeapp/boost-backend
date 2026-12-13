@@ -12,6 +12,8 @@ type TestUser = {
   isActive?: boolean;
   isBanned?: boolean;
   callingRestricted?: boolean;
+  callPrivacy?: string;
+  isPrivate?: boolean;
 };
 
 describe('CallAuthorizationService.assertCanCall', () => {
@@ -173,6 +175,20 @@ describe('CallAuthorizationService.assertCanCall', () => {
 
       await expect(service.assertCanCall(callerId, calleeId)).resolves.toBeUndefined();
       expect(followModel.countDocuments).not.toHaveBeenCalled();
+    });
+
+    it('a private account set to everyone still needs a mutual follow', async () => {
+      Object.assign(users[1], { callPrivacy: 'everyone', isPrivate: true });
+      // Even with the app-wide requirement switched off.
+      CALL_POLICY.requireMutualFollow = false;
+
+      followCount = 0;
+      expect((await denial())?.getResponse()).toMatchObject({
+        code: CallErrorCode.NotConnected,
+      });
+
+      followCount = 2;
+      expect(await denial()).toBeNull();
     });
 
     it('mutual_follows (and unset) → the Iteration 4 behaviour', async () => {

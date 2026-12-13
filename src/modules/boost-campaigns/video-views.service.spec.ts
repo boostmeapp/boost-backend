@@ -4,6 +4,7 @@ import {
   CampaignEndReason,
   CampaignStatus,
 } from '../../database/schemas/boost-campaign/boost-campaign.schema';
+import { openPrivacy } from '../../common/services/privacy.service.stub';
 
 const lean = (v: any) => ({
   select: () => ({ lean: () => Promise.resolve(v) }),
@@ -83,6 +84,7 @@ function setup(
     campaigns as any,
     targeting as any,
     redis as any,
+    openPrivacy() as any,
   );
 
   return {

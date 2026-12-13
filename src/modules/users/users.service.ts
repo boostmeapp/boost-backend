@@ -19,6 +19,9 @@ import { Video } from '../../database/schemas/video/video.schema';
 import { Follow } from 'src/database/schemas/follow/follow.schema';
 import { MediaUrlService } from '../../common/services/media-url.service';
 import { AppleAuthService } from '../auth/apple-auth.service';
+import { mediaTypeFilter } from '../../common/utils/media-support.util';
+import { PrivacyService } from '../../common/services/privacy.service';
+import { FollowRequest } from '../../database/schemas/follow/follow-request.schema';
 
 
 @Injectable()
@@ -30,7 +33,18 @@ constructor(
   private readonly mediaUrl: MediaUrlService,
   private readonly notificationService: NotificationService,
   private readonly appleAuthService: AppleAuthService,
+  private readonly privacy: PrivacyService,
+  @InjectModel(FollowRequest.name)
+  private readonly followRequestModel: Model<FollowRequest>,
 ) {}
+
+  /**
+   * Make the account private or public. Returns the new setting and, when
+   * going public, how many waiting follow requests were approved.
+   */
+  async setPrivacy(userId: string, isPrivate: boolean) {
+    return this.privacy.setAccountPrivacy(userId, isPrivate);
+  }
 
   private static readonly USERNAME_CHANGE_DAYS = 60;
 
@@ -46,6 +60,8 @@ async create(createUserDto: CreateUserDto): Promise<User> {
   const user = new this.userModel({
     ...createUserDto,
     email: createUserDto.email.trim().toLowerCase(),
+    // New accounts start private; the user can switch in Settings.
+    isPrivate: true,
   });
 
   return user.save(); // 🔥 password schema khud hash karega
@@ -89,14 +105,18 @@ async ensureAdminRole(user: User): Promise<User> {
   async findAll(): Promise<User[]> {
     return this.userModel.find().exec();
   }
-async getProfile(viewerId: string | null, profileUserId: string) {
+async getProfile(
+  viewerId: string | null,
+  profileUserId: string,
+  includeImages = false,
+) {
 
   const profileObjectId = new Types.ObjectId(profileUserId);
   const viewerObjectId = viewerId ? new Types.ObjectId(viewerId) : null;
 
   // 1️⃣ User Profile Info
   const user = await this.userModel.findById(profileObjectId)
-    .select("firstName lastName username profileImage coverImage bio followerCount followingCount videoCount")
+    .select("firstName lastName username profileImage coverImage bio followerCount followingCount videoCount isPrivate")
     .lean();
 
   if (!user) throw new NotFoundException("User not found");
@@ -107,13 +127,15 @@ async getProfile(viewerId: string | null, profileUserId: string) {
     this.followModel.countDocuments({ follower: profileObjectId }),
     this.videoModel.countDocuments({
       user: profileObjectId,
-      processingStatus: "ready"
+      processingStatus: "ready",
+      ...mediaTypeFilter(includeImages),
     })
   ]);
 
   // 3️⃣ Viewer Relationship
   let isFollowing = false;
   let isBlocked = false;
+  let hasRequested = false;
 
   if (viewerObjectId) {
     const viewer = await this.userModel
@@ -130,12 +152,26 @@ async getProfile(viewerId: string | null, profileUserId: string) {
     });
 
     isFollowing = !!follow;
+
+    if (!isFollowing && user.isPrivate === true) {
+      hasRequested = !!(await this.followRequestModel.exists({
+        requester: viewerObjectId,
+        target: profileObjectId,
+      }));
+    }
   }
 
+  // A private account shows its header to everyone, and its posts only to
+  // itself and its approved followers.
+  const isPrivate = user.isPrivate === true;
+  const canViewContent =
+    !isPrivate || (await this.privacy.canViewContent(viewerId, profileUserId));
+
   // 4️⃣ First Page Grid Videos
-  const gridVideos = await this.videoModel.find({
+  const gridVideos = !canViewContent ? [] : await this.videoModel.find({
     user: profileObjectId,
-    processingStatus: "ready"
+    processingStatus: "ready",
+    ...mediaTypeFilter(includeImages),
   })
   .sort({ createdAt: -1 })
   .limit(12)
@@ -143,12 +179,19 @@ async getProfile(viewerId: string | null, profileUserId: string) {
   // counts and the timestamp — not just enough for a thumbnail grid.
   .select(
     "thumbnailUrl videoUrl rawVideoKey duration viewCount views " +
-    "likeCount commentCount shareCount title description caption tags isBoosted createdAt",
+    "likeCount commentCount shareCount title description caption tags isBoosted createdAt " +
+    "mediaType imageKey imageWidth imageHeight",
   )
   .lean();
 
   return {
-    user: this.mediaUrl.toPublicUser(user),
+    user: { ...this.mediaUrl.toPublicUser(user), isPrivate },
+    isPrivate,
+    // False for a private account the viewer does not follow: the app shows
+    // the header and a "this account is private" state instead of the grid.
+    canViewContent,
+    // 'following' | 'requested' | 'none', relative to the viewer.
+    followStatus: isFollowing ? 'following' : hasRequested ? 'requested' : 'none',
     stats: {
       followers,
       following,
@@ -156,7 +199,10 @@ async getProfile(viewerId: string | null, profileUserId: string) {
     },
     isFollowing,
     isBlocked,
-    gridVideos
+    // `imageUrl` is set on photo posts only.
+    gridVideos: gridVideos.map((v: any) =>
+      v.imageKey ? { ...v, imageUrl: this.mediaUrl.toUrl(v.imageKey) } : v,
+    ),
   };
 }
 
@@ -214,7 +260,7 @@ async findByEmail(email: string): Promise<User | null> {
         {
           new: true,
           select:
-            'email firstName lastName username profileImage coverImage bio website gender dob followerCount followingCount videoCount role',
+            'email firstName lastName username profileImage coverImage bio website gender dob followerCount followingCount videoCount role isPrivate',
         },
       )
       .exec();

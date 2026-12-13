@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { ConnectionsService } from './connections.service';
+import { openPrivacy } from '../../common/services/privacy.service.stub';
 
 /**
  * The paging envelope and the follow flags on each row — the two things the
@@ -37,6 +38,7 @@ function setup(opts: { users?: any[]; total?: number; edges?: any[] } = {}) {
     followModel as any,
     userModel as any,
     mediaUrl as any,
+    openPrivacy() as any,
   );
 
   return { service, followModel, userModel };

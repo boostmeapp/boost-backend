@@ -7,14 +7,22 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { VideoShare } from '../../database/schemas/video/video-share.schema';
-import { Video, VideoProcessingStatus, ModerationStatus } from '../../database/schemas/video/video.schema';
+import {
+  Video,
+  VideoProcessingStatus,
+  ModerationStatus,
+  MediaType,
+} from '../../database/schemas/video/video.schema';
 import { Boost, BoostStatus } from '../../database/schemas/boost/boost.schema';
 import { CreateVideoDto, UpdateVideoDto } from './dto';
 import { LikesService } from '../likes/likes.service';
 import { FollowsService } from '../follows/follows.service';
 import { scanText } from '../../common/utils/content-filter.util';
 import { MediaUrlService } from '../../common/services/media-url.service';
-import { UploadService } from '../upload/upload.service';
+import { UploadService, ObjectHead } from '../upload/upload.service';
+import { mediaTypeFilter } from '../../common/utils/media-support.util';
+import { PrivacyService } from '../../common/services/privacy.service';
+import { PostAudience } from '../../database/schemas/video/video.schema';
 
 
 @Injectable()
@@ -28,7 +36,28 @@ export class VideoService {
     private readonly followsService: FollowsService,
     private readonly mediaUrl: MediaUrlService,
     private readonly uploadService: UploadService,
+    private readonly privacy: PrivacyService,
   ) { }
+
+  /** A new post is as visible as its author's account is right now. */
+  private async audienceFor(userId: string): Promise<PostAudience> {
+    return (await this.privacy.isPrivateAccount(userId))
+      ? PostAudience.FOLLOWERS
+      : PostAudience.PUBLIC;
+  }
+
+  /**
+   * A post the viewer may not see answers exactly like one that does not
+   * exist, so its id cannot be used to probe a private account.
+   */
+  private async assertVisible(
+    viewerId: string | undefined,
+    post: { user: unknown; audience?: string },
+  ): Promise<void> {
+    if (!(await this.privacy.canViewPost(viewerId, post))) {
+      throw new NotFoundException('Video not found');
+    }
+  }
 
   /** A client-supplied key is only trustworthy once proven to be the caller's and proven to exist. */
   private async assertOwnedObject(
@@ -36,7 +65,7 @@ export class VideoService {
     key: string,
     prefix: string,
     maxBytes?: number,
-  ): Promise<void> {
+  ): Promise<ObjectHead> {
     if (!key.startsWith(`${prefix}/${userId}/`)) {
       console.warn(`[publish] REJECTED user=${userId} does not own key=${key}`);
       throw new ForbiddenException(`Invalid ${prefix} key for this user`);
@@ -61,11 +90,76 @@ export class VideoService {
     console.log(
       `[publish] verified ${prefix} key=${key} ${(head.size / 1024 / 1024).toFixed(2)}MB`,
     );
+    return head;
+  }
+
+  /**
+   * The photo of a photo post: the caller's own upload, within the size
+   * ceiling, and actually an image. Photos share the thumbnails/ prefix (see
+   * UploadService.generateS3Key).
+   */
+  private async assertOwnedPhoto(userId: string, key: string): Promise<void> {
+    const head = await this.assertOwnedObject(
+      userId,
+      key,
+      'thumbnails',
+      this.uploadService.MAX_POST_IMAGE_UPLOAD_SIZE,
+    );
+    if (head.contentType && !head.contentType.startsWith('image/')) {
+      console.warn(`[publish] REJECTED key=${key} is ${head.contentType}, not an image`);
+      throw new BadRequestException('Uploaded object is not an image');
+    }
+  }
+
+  /** Fields that make a photo the post's content and its own cover. */
+  private photoFields(dto: {
+    imageKey?: string;
+    imageWidth?: number;
+    imageHeight?: number;
+  }) {
+    return {
+      imageKey: dto.imageKey,
+      imageWidth: dto.imageWidth,
+      imageHeight: dto.imageHeight,
+      // Every surface that shows a cover (grids, boosts, search, admin) reads
+      // these two, so a photo post needs no special case there.
+      thumbnailKey: dto.imageKey,
+      thumbnailUrl: this.uploadService.getPublicUrl(dto.imageKey!),
+    };
+  }
+
+  private async createPhoto(userId: string, dto: CreateVideoDto): Promise<Video> {
+    await this.assertOwnedPhoto(userId, dto.imageKey!);
+
+    const saved = await new this.videoModel({
+      user: new Types.ObjectId(userId),
+      audience: await this.audienceFor(userId),
+      mediaType: MediaType.IMAGE,
+      title: dto.title,
+      description: dto.description,
+      caption: dto.caption,
+      tags: dto.tags?.map((t) => t.trim().toLowerCase()) || [],
+      ...this.photoFields(dto),
+      duration: 0,
+      // Nothing to transcode: a photo is ready the moment it is stored.
+      processingStatus: VideoProcessingStatus.READY,
+      processingProgress: 100,
+      viewCount: 0,
+      likeCount: 0,
+      commentCount: 0,
+      shareCount: 0,
+    }).save();
+
+    console.log(
+      `[publish] CREATED photo=${saved._id} user=${userId} key=${dto.imageKey} ` +
+        `${dto.imageWidth ?? '?'}x${dto.imageHeight ?? '?'}`,
+    );
+    return saved;
   }
 
 
   /**
-   * Create a new video record (all videos are public)
+   * Create a new post: a video, or a photo when `mediaType` is 'image'.
    */
   async create(userId: string, dto: CreateVideoDto): Promise<Video> {
     // Content filter: reject objectionable text in title/caption/description/tags
@@ -81,9 +175,13 @@ export class VideoService {
       );
     }
 
+    if (dto.mediaType === MediaType.IMAGE) {
+      return this.createPhoto(userId, dto);
+    }
+
     await this.assertOwnedObject(
       userId,
-      dto.rawVideoKey,
+      dto.rawVideoKey!,
       'videos',
       this.uploadService.MAX_VIDEO_UPLOAD_SIZE,
     );
@@ -94,6 +192,8 @@ export class VideoService {
 
     const video = new this.videoModel({
       user: new Types.ObjectId(userId),
+      audience: await this.audienceFor(userId),
+      mediaType: MediaType.VIDEO,
       title: dto.title,
       description: dto.description,
       caption: dto.caption,
@@ -131,9 +231,11 @@ export class VideoService {
       isBoosted?: boolean;
     },
     currentUserId?: string,
+    includeImages = false,
   ) {
     const query: any = {
       moderationStatus: { $ne: ModerationStatus.REMOVED },
+      ...mediaTypeFilter(includeImages),
     };
 
     if (filters?.userId) {
@@ -212,6 +314,8 @@ export class VideoService {
       throw new NotFoundException('Video not found');
     }
 
+    await this.assertVisible(viewerId, video);
+
     let hasLiked = false;
     let isFollowing = false;
 
@@ -231,7 +335,10 @@ export class VideoService {
       ...video,
       user: this.mediaUrl.toPublicUser(video.user),
       // Absolute and playable, matching the feed contract.
+      mediaType: video.mediaType || MediaType.VIDEO,
       videoUrl: this.mediaUrl.toUrl(video.rawVideoKey),
+      // Photo posts only; null for a video.
+      imageUrl: this.mediaUrl.toUrl(video.imageKey),
       thumbnailUrl: this.mediaUrl.toUrl(
         (video as any).thumbnailKey || video.thumbnailUrl,
       ),
@@ -256,7 +363,41 @@ export class VideoService {
       throw new ForbiddenException('You can only update your own videos');
     }
 
-    Object.assign(video, updateVideoDto);
+    const { imageKey, imageWidth, imageHeight, thumbnailKey, thumbnailUrl, ...copy } =
+      updateVideoDto;
+
+    // The same filter a new post goes through, so an edit cannot add what
+    // publishing would have refused.
+    const scan = scanText(
+      copy.title,
+      copy.caption,
+      copy.description,
+      ...(copy.tags || []),
+    );
+    if (!scan.clean) {
+      throw new BadRequestException(
+        'Your post contains language that violates our Community Guidelines and cannot be published.',
+      );
+    }
+
+    Object.assign(video, copy);
+
+    if (video.mediaType === MediaType.IMAGE) {
+      // A re-edited photo replaces the original. It is also the cover, so a
+      // separate thumbnail is never accepted for a photo post.
+      if (imageKey && imageKey !== video.imageKey) {
+        await this.assertOwnedPhoto(userId, imageKey);
+        Object.assign(video, this.photoFields({ imageKey, imageWidth, imageHeight }));
+        console.log(`[publish] REPLACED photo=${video._id} user=${userId} key=${imageKey}`);
+      }
+    } else {
+      if (thumbnailKey && thumbnailKey !== video.thumbnailKey) {
+        await this.assertOwnedObject(userId, thumbnailKey, 'thumbnails');
+        video.thumbnailKey = thumbnailKey;
+      }
+      if (thumbnailUrl !== undefined) video.thumbnailUrl = thumbnailUrl;
+    }
+
     return video.save();
   }
 
@@ -305,6 +446,13 @@ export class VideoService {
     if (!Types.ObjectId.isValid(id)) throw new NotFoundException('Video not found');
     const videoId = new Types.ObjectId(id);
 
+    const post = await this.videoModel
+      .findById(videoId)
+      .select('user audience')
+      .lean();
+    if (!post) throw new NotFoundException('Video not found');
+    await this.assertVisible(userId, post);
+
     // Guests may share; the count just doesn't move.
     if (!userId) {
       const current = await this.videoModel.findById(videoId).select('shareCount').lean();
@@ -335,8 +483,14 @@ export class VideoService {
   /**
    * Get user's videos
    */
-  async getUserVideos(userId: string, page: number = 1, limit: number = 20, currentUserId?: string) {
-    return this.findAll(page, limit, { userId }, currentUserId);
+  async getUserVideos(
+    userId: string,
+    page: number = 1,
+    limit: number = 20,
+    currentUserId?: string,
+    includeImages = false,
+  ) {
+    return this.findAll(page, limit, { userId }, currentUserId, includeImages);
   }
 
   /**
@@ -373,6 +527,7 @@ export class VideoService {
     if (!video) {
       throw new NotFoundException('Video not found');
     }
+    await this.assertVisible(userId, video);
 
     const result = await this.likesService.toggleLike(userId, videoId);
 
@@ -388,19 +543,34 @@ export class VideoService {
     userId: string,
     page = 1,
     limit = 12,
+    includeImages = false,
+    viewerId?: string,
   ) {
     const skip = (page - 1) * limit;
+
+    // A private account's grid is for its approved followers; everyone else
+    // gets an empty page rather than an error, so the profile still renders.
+    if (!(await this.privacy.canViewContent(viewerId, userId))) {
+      return {
+        data: [],
+        meta: { page, limit, total: 0, totalPages: 0, hasNextPage: false },
+      };
+    }
 
     const query = {
       user: new Types.ObjectId(userId),
       processingStatus: VideoProcessingStatus.READY,
       moderationStatus: { $ne: ModerationStatus.REMOVED },
+      ...mediaTypeFilter(includeImages),
     };
 
     const [videos, total] = await Promise.all([
       this.videoModel
         .find(query)
-        .select('thumbnailUrl videoUrl duration viewCount views likes createdAt')
+        .select(
+          'thumbnailUrl videoUrl duration viewCount views likes createdAt ' +
+            'mediaType imageWidth imageHeight',
+        )
         .sort({
           isBoosted: -1,
           boostScore: -1,
